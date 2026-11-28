@@ -1,0 +1,203 @@
+"""ObungBot interactive server settings panel.
+
+Command: /settings-panel
+This intentionally uses a separate command name so it does not collide with
+an existing /settings command group in older ObungBot versions.
+"""
+from __future__ import annotations
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from utils import settings_manager as db
+
+
+FEATURES = {
+    "welcome": ("参加メッセージ", "メンバー参加時の歓迎メッセージ"),
+    "logs": ("ログ機能", "メッセージ・メンバーなどのログ"),
+    "points": ("ポイント機能", "ポイントの獲得・確認"),
+    "levels": ("レベル機能", "経験値とレベルアップ"),
+}
+COMMANDS = {
+    "point_show": "/point show",
+    "leaderboard": "/leaderboard",
+}
+
+
+def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
+    embed = discord.Embed(
+        title="ObungBot｜サーバー設定",
+        description=f"**{guild.name}**\nカテゴリーを選択して設定を変更できます。",
+        color=discord.Color.blurple(),
+    )
+    if category == "features":
+        lines = []
+        for key, (name, desc) in FEATURES.items():
+            state = "🟢 ON" if db.get_feature(guild.id, key) else "⚪ OFF"
+            lines.append(f"**{name}** — {state}\n{desc}")
+        embed.add_field(name="機能のON/OFF", value="\n\n".join(lines), inline=False)
+    elif category == "commands":
+        lines = []
+        for key, name in COMMANDS.items():
+            cfg = db.get_command_setting(guild.id, key)
+            state = "ON" if cfg["enabled"] else "OFF"
+            audience = "全員" if cfg["everyone"] else "管理者・許可ロール"
+            lines.append(f"**{name}** — {state}\n使用できる人：{audience}")
+        embed.add_field(name="コマンド権限", value="\n\n".join(lines), inline=False)
+    elif category == "channels":
+        welcome_id = db.get_channel(guild.id, "welcome")
+        logs_id = db.get_channel(guild.id, "logs")
+        welcome_text = f"<#{welcome_id}>" if welcome_id else "未設定"
+        logs_text = f"<#{logs_id}>" if logs_id else "未設定"
+        embed.add_field(
+            name="投稿先チャンネル",
+            value=f"参加メッセージ：{welcome_text}\nログ：{logs_text}",
+            inline=False,
+        )
+    elif category == "history":
+        history = db.get_recent_history(guild.id, 8)
+        if history:
+            lines = [
+                f"`{row['changed_at']}` <@{row['actor_id']}> — `{row['setting_key']}`"
+                for row in history
+            ]
+            value = "\n".join(lines)
+        else:
+            value = "まだ設定変更履歴はありません。"
+        embed.add_field(name="最近の変更", value=value, inline=False)
+    embed.set_footer(text="変更は自動保存されます")
+    return embed
+
+
+class CategorySelect(discord.ui.Select):
+    def __init__(self, view: "SettingsPanelView"):
+        options = [
+            discord.SelectOption(label="機能のON/OFF", value="features", emoji="⚙️"),
+            discord.SelectOption(label="コマンド権限", value="commands", emoji="⌨️"),
+            discord.SelectOption(label="チャンネル設定", value="channels", emoji="🗂️"),
+            discord.SelectOption(label="変更履歴", value="history", emoji="📜"),
+        ]
+        super().__init__(placeholder="設定カテゴリーを選択", options=options)
+        self.panel = view
+
+    async def callback(self, interaction: discord.Interaction):
+        self.panel.category = self.values[0]
+        await interaction.response.edit_message(
+            embed=make_embed(interaction.guild, self.panel.category),
+            view=self.panel,
+        )
+
+
+class SettingsPanelView(discord.ui.View):
+    def __init__(self, guild_id: int, actor_id: int):
+        super().__init__(timeout=900)
+        self.guild_id = guild_id
+        self.actor_id = actor_id
+        self.category = "features"
+        self.add_item(CategorySelect(self))
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.guild_id != self.guild_id:
+            await interaction.response.send_message("この設定画面は別のサーバーでは使えません。", ephemeral=True)
+            return False
+        if interaction.user.id != self.actor_id and not (
+            isinstance(interaction.user, discord.Member)
+            and interaction.user.guild_permissions.administrator
+        ):
+            await interaction.response.send_message("この設定画面を操作する権限がありません。", ephemeral=True)
+            return False
+        if not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("設定変更には管理者権限が必要です。", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="参加メッセージ ON/OFF", style=discord.ButtonStyle.secondary, row=1)
+    async def welcome_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        value = not db.get_feature(self.guild_id, "welcome")
+        db.set_feature(self.guild_id, "welcome", value, interaction.user.id)
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, self.category), view=self)
+
+    @discord.ui.button(label="ログ ON/OFF", style=discord.ButtonStyle.secondary, row=1)
+    async def logs_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        value = not db.get_feature(self.guild_id, "logs")
+        db.set_feature(self.guild_id, "logs", value, interaction.user.id)
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, self.category), view=self)
+
+    @discord.ui.button(label="ポイント ON/OFF", style=discord.ButtonStyle.secondary, row=2)
+    async def points_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        value = not db.get_feature(self.guild_id, "points")
+        db.set_feature(self.guild_id, "points", value, interaction.user.id)
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, self.category), view=self)
+
+    @discord.ui.button(label="レベル ON/OFF", style=discord.ButtonStyle.secondary, row=2)
+    async def levels_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        value = not db.get_feature(self.guild_id, "levels")
+        db.set_feature(self.guild_id, "levels", value, interaction.user.id)
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, self.category), view=self)
+
+    @discord.ui.button(label="/point show 全員許可", style=discord.ButtonStyle.primary, row=3)
+    async def point_everyone(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cfg = db.get_command_setting(self.guild_id, "point_show")
+        db.set_command_setting(
+            self.guild_id, "point_show", everyone=not cfg["everyone"], actor_id=interaction.user.id
+        )
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, "commands"), view=self)
+
+    @discord.ui.button(label="/leaderboard 全員許可", style=discord.ButtonStyle.primary, row=3)
+    async def leaderboard_everyone(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cfg = db.get_command_setting(self.guild_id, "leaderboard")
+        db.set_command_setting(
+            self.guild_id, "leaderboard", everyone=not cfg["everyone"], actor_id=interaction.user.id
+        )
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, "commands"), view=self)
+
+    @discord.ui.channel_select(
+        placeholder="参加メッセージの投稿先を選択",
+        channel_types=[discord.ChannelType.text],
+        min_values=1,
+        max_values=1,
+        row=4,
+    )
+    async def welcome_channel(self, interaction: discord.Interaction, select: discord.ui.ChannelSelect):
+        channel = select.values[0]
+        db.set_channel(self.guild_id, "welcome", channel.id, interaction.user.id)
+        self.category = "channels"
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, "channels"), view=self)
+
+    @discord.ui.channel_select(
+        placeholder="ログの投稿先を選択",
+        channel_types=[discord.ChannelType.text],
+        min_values=1,
+        max_values=1,
+        row=5,
+    )
+    async def logs_channel(self, interaction: discord.Interaction, select: discord.ui.ChannelSelect):
+        channel = select.values[0]
+        db.set_channel(self.guild_id, "logs", channel.id, interaction.user.id)
+        self.category = "channels"
+        await interaction.response.edit_message(embed=make_embed(interaction.guild, "channels"), view=self)
+
+
+class ControlPanel(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        db.initialize_settings()
+
+    @app_commands.command(name="settings-panel", description="ObungBotの詳細設定パネルを開きます")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def settings_panel(self, interaction: discord.Interaction):
+        if not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+            await interaction.response.send_message("このコマンドは管理者のみ使用できます。", ephemeral=True)
+            return
+        view = SettingsPanelView(interaction.guild_id, interaction.user.id)
+        await interaction.response.send_message(
+            embed=make_embed(interaction.guild, "features"),
+            view=view,
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(ControlPanel(bot))
