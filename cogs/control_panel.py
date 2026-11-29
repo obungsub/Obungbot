@@ -1,4 +1,3 @@
-
 """ObungBot interactive server settings panel."""
 
 from __future__ import annotations
@@ -165,6 +164,49 @@ class CategorySelect(discord.ui.Select):
         )
 
 
+class ChannelSelectMenu(discord.ui.ChannelSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="設定するテキストチャンネルを選択",
+            channel_types=[discord.ChannelType.text],
+            min_values=1,
+            max_values=1,
+            row=4,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: SettingsPanelView = self.view
+        channel = self.values[0]
+
+        if view.category == "welcome_channel":
+            db.set_channel(
+                view.guild_id,
+                "welcome",
+                channel.id,
+                interaction.user.id,
+            )
+
+        elif view.category == "logs_channel":
+            db.set_channel(
+                view.guild_id,
+                "logs",
+                channel.id,
+                interaction.user.id,
+            )
+
+        else:
+            await interaction.response.send_message(
+                "先に参加メッセージまたはログの投稿先を選択してください。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.edit_message(
+            embed=make_embed(interaction.guild, view.category),
+            view=view,
+        )
+
+
 class SettingsPanelView(discord.ui.View):
     def __init__(self, guild_id: int, actor_id: int):
         super().__init__(timeout=900)
@@ -174,6 +216,7 @@ class SettingsPanelView(discord.ui.View):
         self.category = "features"
 
         self.add_item(CategorySelect(self))
+        self.add_item(ChannelSelectMenu())
 
     async def interaction_check(
         self,
@@ -357,49 +400,6 @@ class SettingsPanelView(discord.ui.View):
 
         await interaction.response.edit_message(
             embed=make_embed(interaction.guild, "commands"),
-            view=self,
-        )
-
-    @discord.ui.select(
-        cls=discord.ui.ChannelSelect,
-        placeholder="設定するテキストチャンネルを選択",
-        channel_types=[discord.ChannelType.text],
-        min_values=1,
-        max_values=1,
-        row=4,
-    )
-    async def channel_selector(
-        self,
-        interaction: discord.Interaction,
-        select: discord.ui.ChannelSelect,
-    ):
-        channel = select.values[0]
-
-        if self.category == "welcome_channel":
-            db.set_channel(
-                self.guild_id,
-                "welcome",
-                channel.id,
-                interaction.user.id,
-            )
-
-        elif self.category == "logs_channel":
-            db.set_channel(
-                self.guild_id,
-                "logs",
-                channel.id,
-                interaction.user.id,
-            )
-
-        else:
-            await interaction.response.send_message(
-                "先に参加メッセージまたはログの投稿先を選択してください。",
-                ephemeral=True,
-            )
-            return
-
-        await interaction.response.edit_message(
-            embed=make_embed(interaction.guild, self.category),
             view=self,
         )
 
