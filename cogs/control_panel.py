@@ -1,8 +1,6 @@
 
-"""ObungBot interactive server settings panel.
+"""ObungBot interactive server settings panel."""
 
-Command: /settings-panel
-"""
 from __future__ import annotations
 
 import discord
@@ -14,7 +12,7 @@ from utils import settings_manager as db
 
 FEATURES = {
     "welcome": ("参加メッセージ", "メンバー参加時の歓迎メッセージ"),
-    "logs": ("ログ機能", "メッセージ・メンバーなどのログ"),
+    "logs": ("ログ機能", "サーバーのログ機能"),
     "points": ("ポイント機能", "ポイントの獲得・確認"),
     "levels": ("レベル機能", "経験値とレベルアップ"),
 }
@@ -28,12 +26,13 @@ COMMANDS = {
 def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
     embed = discord.Embed(
         title="ObungBot｜サーバー設定",
-        description=f"**{guild.name}**\nカテゴリーを選択して設定を変更できます。",
+        description=f"**{guild.name}**\n設定カテゴリーを選択してください。",
         color=discord.Color.blurple(),
     )
 
     if category == "features":
         lines = []
+
         for key, (name, desc) in FEATURES.items():
             state = "🟢 ON" if db.get_feature(guild.id, key) else "⚪ OFF"
             lines.append(f"**{name}** — {state}\n{desc}")
@@ -46,10 +45,12 @@ def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
 
     elif category == "commands":
         lines = []
+
         for key, name in COMMANDS.items():
             cfg = db.get_command_setting(guild.id, key)
             state = "ON" if cfg["enabled"] else "OFF"
             audience = "全員" if cfg["everyone"] else "管理者・許可ロール"
+
             lines.append(
                 f"**{name}** — {state}\n使用できる人：{audience}"
             )
@@ -60,7 +61,7 @@ def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
             inline=False,
         )
 
-    elif category == "channels":
+    elif category in ("channels", "welcome_channel", "logs_channel"):
         welcome_id = db.get_channel(guild.id, "welcome")
         logs_id = db.get_channel(guild.id, "logs")
 
@@ -75,6 +76,19 @@ def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
             ),
             inline=False,
         )
+
+        if category == "welcome_channel":
+            embed.add_field(
+                name="設定対象",
+                value="参加メッセージの投稿先を選択してください。",
+                inline=False,
+            )
+        elif category == "logs_channel":
+            embed.add_field(
+                name="設定対象",
+                value="ログの投稿先を選択してください。",
+                inline=False,
+            )
 
     elif category == "history":
         history = db.get_recent_history(guild.id, 8)
@@ -95,12 +109,12 @@ def make_embed(guild: discord.Guild, category: str) -> discord.Embed:
             inline=False,
         )
 
-    embed.set_footer(text="変更は自動保存されます")
+    embed.set_footer(text="ObungBot｜設定は自動保存されます")
     return embed
 
 
 class CategorySelect(discord.ui.Select):
-    def __init__(self, view: "SettingsPanelView"):
+    def __init__(self, panel: "SettingsPanelView"):
         options = [
             discord.SelectOption(
                 label="機能のON/OFF",
@@ -118,6 +132,16 @@ class CategorySelect(discord.ui.Select):
                 emoji="🗂️",
             ),
             discord.SelectOption(
+                label="参加メッセージの投稿先",
+                value="welcome_channel",
+                emoji="👋",
+            ),
+            discord.SelectOption(
+                label="ログの投稿先",
+                value="logs_channel",
+                emoji="📋",
+            ),
+            discord.SelectOption(
                 label="変更履歴",
                 value="history",
                 emoji="📜",
@@ -127,8 +151,10 @@ class CategorySelect(discord.ui.Select):
         super().__init__(
             placeholder="設定カテゴリーを選択",
             options=options,
+            row=0,
         )
-        self.panel = view
+
+        self.panel = panel
 
     async def callback(self, interaction: discord.Interaction):
         self.panel.category = self.values[0]
@@ -161,22 +187,19 @@ class SettingsPanelView(discord.ui.View):
             )
             return False
 
-        if (
-            not isinstance(interaction.user, discord.Member)
-            or not interaction.user.guild_permissions.administrator
-        ):
+        if not isinstance(interaction.user, discord.Member):
+            return False
+
+        if not interaction.user.guild_permissions.administrator:
             await interaction.response.send_message(
                 "設定変更には管理者権限が必要です。",
                 ephemeral=True,
             )
             return False
 
-        if (
-            interaction.user.id != self.actor_id
-            and not interaction.user.guild_permissions.administrator
-        ):
+        if interaction.user.id != self.actor_id:
             await interaction.response.send_message(
-                "この設定画面を操作する権限がありません。",
+                "この設定画面を操作できるのは、最初に開いた管理者です。",
                 ephemeral=True,
             )
             return False
@@ -280,7 +303,7 @@ class SettingsPanelView(discord.ui.View):
         )
 
     @discord.ui.button(
-        label="/point show 全員許可",
+        label="/point show 全員許可切替",
         style=discord.ButtonStyle.primary,
         row=3,
     )
@@ -301,13 +324,15 @@ class SettingsPanelView(discord.ui.View):
             actor_id=interaction.user.id,
         )
 
+        self.category = "commands"
+
         await interaction.response.edit_message(
             embed=make_embed(interaction.guild, "commands"),
             view=self,
         )
 
     @discord.ui.button(
-        label="/leaderboard 全員許可",
+        label="/leaderboard 全員許可切替",
         style=discord.ButtonStyle.primary,
         row=3,
     )
@@ -328,6 +353,8 @@ class SettingsPanelView(discord.ui.View):
             actor_id=interaction.user.id,
         )
 
+        self.category = "commands"
+
         await interaction.response.edit_message(
             embed=make_embed(interaction.guild, "commands"),
             view=self,
@@ -335,59 +362,44 @@ class SettingsPanelView(discord.ui.View):
 
     @discord.ui.select(
         cls=discord.ui.ChannelSelect,
-        placeholder="参加メッセージの投稿先を選択",
+        placeholder="設定するテキストチャンネルを選択",
         channel_types=[discord.ChannelType.text],
         min_values=1,
         max_values=1,
         row=4,
     )
-    async def welcome_channel(
+    async def channel_selector(
         self,
         interaction: discord.Interaction,
         select: discord.ui.ChannelSelect,
     ):
         channel = select.values[0]
 
-        db.set_channel(
-            self.guild_id,
-            "welcome",
-            channel.id,
-            interaction.user.id,
-        )
+        if self.category == "welcome_channel":
+            db.set_channel(
+                self.guild_id,
+                "welcome",
+                channel.id,
+                interaction.user.id,
+            )
 
-        self.category = "channels"
+        elif self.category == "logs_channel":
+            db.set_channel(
+                self.guild_id,
+                "logs",
+                channel.id,
+                interaction.user.id,
+            )
 
-        await interaction.response.edit_message(
-            embed=make_embed(interaction.guild, "channels"),
-            view=self,
-        )
-
-    @discord.ui.select(
-        cls=discord.ui.ChannelSelect,
-        placeholder="ログの投稿先を選択",
-        channel_types=[discord.ChannelType.text],
-        min_values=1,
-        max_values=1,
-        row=5,
-    )
-    async def logs_channel(
-        self,
-        interaction: discord.Interaction,
-        select: discord.ui.ChannelSelect,
-    ):
-        channel = select.values[0]
-
-        db.set_channel(
-            self.guild_id,
-            "logs",
-            channel.id,
-            interaction.user.id,
-        )
-
-        self.category = "channels"
+        else:
+            await interaction.response.send_message(
+                "先に参加メッセージまたはログの投稿先を選択してください。",
+                ephemeral=True,
+            )
+            return
 
         await interaction.response.edit_message(
-            embed=make_embed(interaction.guild, "channels"),
+            embed=make_embed(interaction.guild, self.category),
             view=self,
         )
 
@@ -399,7 +411,7 @@ class ControlPanel(commands.Cog):
 
     @app_commands.command(
         name="settings-panel",
-        description="ObungBotの詳細設定パネルを開きます",
+        description="ObungBotのサーバー設定パネルを開きます",
     )
     @app_commands.guild_only()
     @app_commands.default_permissions(administrator=True)
